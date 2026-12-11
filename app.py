@@ -62,18 +62,86 @@ def parse(text):
 # records a trace, then decides SUCCESS or FAIL (paper mode or JFLAP strict mode)
 # ==========================================================
 def run(seq, strict):
-    q, trace, bad, first = 0, [], 0, None
-    for i, a in enumerate(seq, 1):
-        n = D.get((q, a))
+    def step(i, q, trace, bad, first):
+        # Base case: reached the end of the input sequence
+        if i > len(seq):
+            return q, trace, bad, first
+
+        a = seq[i - 1]
         sym = a.lstrip("?")
-        trace.append({"i": i, "sym": sym, "from": q, "to": q if n is None else n, "ok": n is not None})
+
+        # Explicit if-elif-else transition table (replaces D.get((q, a)))
+        if q == 0 and a == "start":
+            n = 1
+        elif q == 1 and a == "water_full":
+            n = 2
+        elif q == 1 and a == "no_water":
+            n = 9
+        elif q == 2 and a == "timer_done":
+            n = 3
+        elif q == 3 and a == "drained":
+            n = 4
+        elif q == 4 and a == "timer_done":
+            n = 5
+        elif q == 4 and a == "no_water":
+            n = 10
+        elif q == 5 and a == "drained":
+            n = 6
+        elif q == 6 and a == "timer_done":
+            n = 7
+        elif q == 6 and a == "lid_open":
+            n = 8
+        elif q == 8 and a == "lid_close":
+            n = 6
+        elif q == 9 and a == "water_back":
+            n = 1
+        elif q == 9 and a == "wait_timeout":
+            n = 11
+        elif q == 10 and a == "water_back":
+            n = 4
+        elif q == 10 and a == "wait_timeout":
+            n = 12
+        elif q == 11 and a == "start":
+            n = 9
+        elif q == 12 and a == "start":
+            n = 10
+        elif (1 <= q <= 12) and a == "stop":  # Universal stop: q1..q12 -> q0
+            n = 0
+        else:
+            n = None
+
+        # Determine next state for trace
+        if n is None:
+            to_state = q
+            is_ok = False
+        else:
+            to_state = n
+            is_ok = True
+
+        trace.append({
+            "i": i,
+            "sym": sym,
+            "from": q,
+            "to": to_state,
+            "ok": is_ok
+        })
+
+        # Advance to next symbol or reject if strict
         if n is None:
             bad += 1
-            first = first or (i, sym, q)
-            if strict:                      # JFLAP: no transition -> string rejected
-                break
+            if first is None:
+                first = (i, sym, q)
+
+            if strict:  # JFLAP: no transition -> string rejected
+                return q, trace, bad, first
+            else:
+                return step(i + 1, q, trace, bad, first)
         else:
-            q = n
+            return step(i + 1, n, trace, bad, first)
+
+    # Start execution from symbol 1 at state q0
+    q, trace, bad, first = step(1, 0, [], 0, None)
+
     name = f"q{q} {Q[q][0]}"
     good_end = q == 7 or (q == 0 and bool(seq) and seq[-1] == "stop")
     ok = bool(seq) and not bad and good_end
